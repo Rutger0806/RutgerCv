@@ -13,6 +13,7 @@ npm run build    # statische site in dist/ (werkt vanaf elke host)
 - **Theorie & puzzels**: eindspelen spelen tegen Stockfish (Lucena, Philidor, matpatronen…), eigen fouten met spaced repetition, Lichess-puzzels importeren.
 
 Openingsdata verversen: `node scripts/build-openings.mjs`.
+- **Lessen**: 28 lessen in 6 blokken (tactiek, mat, blunders, eindspel, winst omzetten, strategie) voor een speler rond 1300 Elo. Uitleg, een voorbeeld en 6 oefenpuzzels per les uit de open Lichess-puzzeldatabase (CC0, gebundeld in `public/data/lesson-puzzles.json`, opnieuw te maken met `scripts/build-lesson-puzzles.py`). Fout gemaakte puzzels komen terug bij Puzzels. Controle: `node --experimental-strip-types scripts/check-lessons.mjs`.
 - **Dagtraining**: kies een dag, haal je Chess.com/Lichess-partijen van die dag op, analyseer ze en krijg een rapport met je meest gemaakte soorten fouten (mat toegestaan, stukken weggegeven, gemiste tactiek, opening/eindspel…), een oefenplan, openingslekken en automatisch aangemaakte puzzels per thema.
 
 ## Kalibratie op Chess.com Game Review
