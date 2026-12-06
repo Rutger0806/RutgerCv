@@ -131,9 +131,9 @@ export function buildMap(o: MapOpts): MapResult | null {
       for (const k of n.kids) v.kids.push(build(k, [...p, k.san], depth + 1));
     } else if (n.kids.length) v.hidden = descendants(n);
     // ontbrekende, veelgespeelde antwoorden van de tegenstander
-    if (o.showGhosts && open && !isMyTurn(o.side, p) && p.length <= 3) {
+    if (o.showGhosts && open && !isMyTurn(o.side, p) && p.length <= 9) {
       const have = new Set(n.kids.map((k) => k.san));
-      for (const b of bookMoves(o.book, o.fenOf(p)).slice(0, 6)) {
+      for (const b of bookMoves(o.book, o.fenOf(p)).slice(0, 5)) {
         if (have.has(b.san)) continue;
         const gp = [...p, b.san];
         const g = mk('ghost', gp, moveLabel(gp), b.sample.name.split(':').slice(-1)[0].trim(), depth + 1);

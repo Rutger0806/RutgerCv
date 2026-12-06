@@ -8,6 +8,8 @@ export interface RNode {
   san: string;
   note?: string;
   trap?: boolean;
+  /** Op jouw beurt is `kids` je ene gekozen zet. Eerdere keuzes staan hier, verborgen, zodat je ze later terug kunt zetten. */
+  alts?: RNode[];
   kids: RNode[];
 }
 
@@ -40,6 +42,7 @@ export function loadRep(): RepData {
   const saved = load<RepData | null>(KEY, null);
   if (saved && saved.v === 2) {
     cache = saved;
+    normalize(cache);
     return cache;
   }
   cache = { v: 2, white: root(), black: root(), srs: {}, lastExport: 0 };
@@ -55,7 +58,22 @@ export function persist() {
 
 export function replaceRep(d: RepData) {
   cache = d;
+  normalize(d);
   persist();
+}
+
+/** Zorgt dat je op jouw beurt maar één gekozen zet per stelling hebt. De rest gaat naar `alts` (niet verloren). */
+export function normalize(d: RepData) {
+  for (const side of ['white', 'black'] as Side[]) {
+    const walk = (n: RNode, p: string[]) => {
+      if (isMyTurn(side, p) && n.kids.length > 1) {
+        (n.alts ??= []).push(...n.kids.slice(1));
+        n.kids = [n.kids[0]];
+      }
+      n.kids.forEach((k) => walk(k, [...p, k.san]));
+    };
+    walk(d[side], []);
+  }
 }
 
 /* ---------- boom ---------- */
@@ -68,17 +86,32 @@ export const nodeAt = (r: RNode, path: string[]): RNode | null => {
   return n;
 };
 
-/** Voeg een pad toe (maakt ontbrekende knopen). Geeft de laatste knoop terug. */
+/**
+ * Voeg een pad toe (maakt ontbrekende knopen). Op jouw beurt vervangt een nieuwe zet je vorige keuze:
+ * die gaat naar `alts` en komt terug als je hem later weer kiest. Zo blijft je repertoire één lijn per stelling.
+ */
 export function addPath(r: RNode, path: string[], note?: string): RNode {
+  const side: Side = r === loadRep().white ? 'white' : 'black';
   let n = r;
-  for (const s of path) {
+  path.forEach((s, i) => {
     let k = n.kids.find((x) => x.san === s);
     if (!k) {
-      k = { san: s, kids: [] };
-      n.kids.push(k);
+      if (isMyTurn(side, path.slice(0, i))) {
+        const ai = n.alts?.findIndex((x) => x.san === s) ?? -1;
+        if (ai >= 0) k = n.alts!.splice(ai, 1)[0];
+        if (n.kids.length) {
+          (n.alts ??= []).push(...n.kids);
+          n.kids = [];
+        }
+        k ??= { san: s, kids: [] };
+        n.kids = [k];
+      } else {
+        k = { san: s, kids: [] };
+        n.kids.push(k);
+      }
     }
     n = k;
-  }
+  });
   if (note && !n.note) n.note = note;
   return n;
 }
@@ -116,23 +149,22 @@ export function addLine(side: Side, path: string[], note?: string) {
   persist();
 }
 
-/** Voeg een hele cursusboom samen met het repertoire (met uitleg als notities). */
-export function mergeTree(side: Side, src: { san: string; note?: string; kids: unknown[] }): number {
+/** Neem de hoofdlijn van een cursus over (met de uitleg als notities), standaard de eerste 10 halve zetten. */
+export function mergeTree(side: Side, src: { kids: any[] }, maxPly = 10): number {
   const d = loadRep();
   let added = 0;
-  const walk = (from: any, into: RNode) => {
-    for (const k of from.kids) {
-      let t = into.kids.find((x) => x.san === k.san);
-      if (!t) {
-        t = { san: k.san, kids: [] };
-        into.kids.push(t);
-        added++;
-      }
-      if (k.note && !t.note) t.note = k.note;
-      walk(k, t);
-    }
-  };
-  walk(src, d[side]);
+  let cur = src;
+  const path: string[] = [];
+  while (path.length < maxPly) {
+    const k = cur.kids.find((x: any) => x.main) ?? cur.kids[0];
+    if (!k) break;
+    path.push(k.san);
+    const existed = nodeAt(d[side], path);
+    const n = addPath(d[side], path);
+    if (!existed) added++;
+    if (k.note && !n.note) n.note = k.note;
+    cur = k;
+  }
   persist();
   return added;
 }
