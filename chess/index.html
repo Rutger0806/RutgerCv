@@ -10,8 +10,9 @@
 <body>
   <div class="app">
     <aside class="side">
-      <a class="brand" href="#analyse"><span class="logo"><i class="ph-fill ph-crown"></i></span><span>Rutger Schaak</span></a>
+      <a class="brand" href="#today"><span class="logo"><i class="ph-fill ph-crown"></i></span><span>Rutger Schaak</span></a>
       <nav id="nav">
+        <button data-tab="today"><i class="ph ph-sun"></i><span>Vandaag</span></button>
         <button data-tab="analyse"><i class="ph ph-chart-line-up"></i><span>Analyse</span></button>
         <button data-tab="day"><i class="ph ph-calendar-check"></i><span>Dagtraining</span></button>
         <button data-tab="lessons"><i class="ph ph-student"></i><span>Lessen</span></button>
@@ -20,8 +21,9 @@
         <button data-tab="theory"><i class="ph ph-puzzle-piece"></i><span>Puzzels</span></button>
         <button data-tab="settings"><i class="ph ph-gear"></i><span>Instellingen</span></button>
       </nav>
+      <a class="sidestreak" id="sidestreak" href="#today" title="Je streak en dagdoel"></a>
     </aside>
-    <main id="view"></main>
+    <div class="col"><div id="planbar" hidden></div><main id="view"></main></div>
   </div>
   <script type="module" src="/src/main.ts"></script>
 </body>

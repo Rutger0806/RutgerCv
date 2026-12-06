@@ -2,7 +2,7 @@ import { Chess } from 'chess.js';
 import { Board, type Arrow, type UserMove } from '../board';
 import { bookMoves, loadBook, type Book } from '../book';
 import { COURSES, buildTree } from '../courses';
-import { buildMap, heat, idOf, type MapResult, type VNode } from '../repmap';
+import { buildMap, heat, idOf, moveLabel, type MapResult, type VNode } from '../repmap';
 import { liveEngine, sameStrength } from '../engine';
 import { PuzzleRunner } from '../puzzlerun';
 import {
@@ -11,7 +11,9 @@ import {
 } from '../repstore';
 import { addPuzzles, recordPuzzle } from '../store';
 import { TRAPS, familyKey, familyLabel, loadOpeningPuzzles, trapMoves, trapRole, trapsAt, type PRow, type Trap } from '../traps';
-import { $, esc, fenKey, load, save, sleep } from '../util';
+import { bump } from '../activity';
+import { takeAutostart } from '../plan';
+import { $, KEYS_HINT, bindKeys, esc, fenKey, load, save, sleep } from '../util';
 
 type Mode = 'build' | 'map' | 'practice' | 'traps';
 
@@ -63,7 +65,7 @@ export function mount(root: HTMLElement): () => void {
 
   // ----- bouwen
   let path: string[] = [];
-  let addMode = true;
+  let addMode = false;
   let chkMsg = '';
   let msg = '';
   let query = '';
@@ -161,13 +163,14 @@ export function mount(root: HTMLElement): () => void {
     }
   };
 
-  function showPos(opts: { movable?: 'white' | 'black' | 'both' | null; arrows?: Arrow[]; p?: string[] } = {}) {
+  function showPos(opts: { movable?: 'white' | 'black' | 'both' | null; arrows?: Arrow[]; p?: string[]; badge?: { sq: string; text: string; color: string } | null } = {}) {
     const p = opts.p ?? path;
     board.show(fenOf(p), {
       orientation: orient,
       lastMove: lastMoveOf(p),
       movable: opts.movable === undefined ? (mode === 'build' && !viewing ? 'both' : null) : opts.movable,
       arrows: opts.arrows ?? [],
+      badge: opts.badge ?? null,
     });
     const op = openingOf(p);
     nameEl.innerHTML = op ? `<b>${esc(op.name)}</b> <span class="muted">${op.eco}</span>` : p.length ? '<span class="muted">Buiten de bekende theorie</span>' : '<span class="muted">Beginstelling</span>';
@@ -394,6 +397,7 @@ export function mount(root: HTMLElement): () => void {
     const kidRows = kids
       .map(
         (k, i) => `<div class="rkid"><button data-go="${esc(k.san)}"><b>${esc(num(path, path.length))}${esc(k.san)}</b>${i === 0 && my && kids.length > 1 ? '<span class="tag">hoofdzet</span>' : ''}${k.trap ? `<span class="tag trap">valstrik</span>` : ''}${k.note ? `<span class="muted small">${esc(k.note.slice(0, 54))}${k.note.length > 54 ? '...' : ''}</span>` : ''}</button>
+          ${my && kids.length > 1 ? `<button class="mini-btn" data-only="${esc(k.san)}" title="Houd alleen deze zet, verwijder de andere">${icon('check')} Houd alleen deze</button>` : ''}
           ${my && i > 0 ? `<button class="mini-btn" data-main="${esc(k.san)}" title="Maak hoofdzet">${icon('arrow-up')}</button>` : ''}
           <button class="mini-btn" data-del="${esc(k.san)}" title="Verwijderen">${icon('x')}</button></div>`,
       )
@@ -439,9 +443,9 @@ export function mount(root: HTMLElement): () => void {
           <h3>${esc(op?.name ?? (path.length ? 'Buiten de theorie' : 'Begin hier'))} ${op ? `<span class="muted small">${op.eco}</span>` : ''}</h3></div>
         <span class="tag ${my ? 'ok-tag' : ''}">${my ? 'Jij bent aan zet' : 'Tegenstander is aan zet'}</span>
       </div>
-      ${!node && path.length ? `<p class="notice">Deze stelling zit nog niet in je repertoire. Voeg je een zet toe, dan komen de zetten hiervoor mee.</p>` : ''}
+      ${path.length ? (node ? `<p class="notice good-n">${icon('check-circle')} Deze stelling zit in je repertoire.</p>` : `<div class="notice">Je verkent nu. Deze stelling zit <b>niet</b> in je repertoire. <button class="primary" id="addline">${icon('plus')} Voeg deze lijn toe</button></div>`) : ''}
       ${msg ? `<p class="notice">${esc(msg)}</p>` : ''}
-      <label class="switch"><input type="checkbox" id="addmode" ${addMode ? 'checked' : ''}/><span>Gespeelde zetten toevoegen aan mijn repertoire</span></label>
+      <label class="switch" title="Laat dit uit om vrij te verkennen zonder dat er iets in je repertoire komt"><input type="checkbox" id="addmode" ${addMode ? 'checked' : ''}/><span>Gespeelde zetten automatisch toevoegen <span class="muted small">(laat uit om vrij te verkennen)</span></span></label>
 
       <h4>${my ? 'Jouw zetten hier' : 'Voorbereide antwoorden'}</h4>
       ${kids.length ? `<div class="rkids">${kidRows}</div>` : `<p class="muted">${my ? 'Nog geen zet gekozen. Speel een zet op het bord of kies er een hieronder.' : 'Nog geen antwoorden voorbereid. Kies hieronder wat je tegenstander kan spelen, of speel zelf een zet op het bord.'}</p>`}
@@ -467,6 +471,7 @@ export function mount(root: HTMLElement): () => void {
       </details>
 
       <details class="more"><summary>Alle lijnen in dit repertoire (${lineList.length})</summary>
+        <div class="row"><button id="tidy" title="Houdt op elke stelling waar jij een zet kiest alleen de hoofdzet over">${icon('broom')} Opruimen: één zet per stelling voor mij</button></div>
         ${lineRows ? `<div class="gamelist all">${lineRows}</div>` : '<p class="muted small">Nog geen lijnen.</p>'}
       </details>`;
 
@@ -484,6 +489,21 @@ export function mount(root: HTMLElement): () => void {
     panel.querySelectorAll<HTMLElement>('[data-del]').forEach((b) => {
       b.onclick = () => {
         removeAt(rep(), [...path, b.dataset.del!]);
+        persist();
+        render();
+      };
+    });
+    panel.querySelector<HTMLElement>('#addline')?.addEventListener('click', () => {
+      addPath(rep(), path);
+      persist();
+      msg = 'Lijn toegevoegd aan je repertoire.';
+      render();
+    });
+    panel.querySelectorAll<HTMLElement>('[data-only]').forEach((b) => {
+      b.onclick = () => {
+        const n = nodeAt(rep(), path);
+        if (!n) return;
+        n.kids = n.kids.filter((k) => k.san === b.dataset.only);
         persist();
         render();
       };
@@ -536,6 +556,17 @@ export function mount(root: HTMLElement): () => void {
         msg = `${t.name} is toegevoegd aan je repertoire.`;
         render();
       };
+    });
+    panel.querySelector<HTMLElement>('#tidy')?.addEventListener('click', () => {
+      if (!window.confirm('Op elke stelling waar jij een zet kiest, blijft alleen de hoofdzet (de eerste) over. Doorgaan?')) return;
+      const cut = (n: RNode, p: string[]) => {
+        if (isMyTurn(side, p) && n.kids.length > 1) n.kids = [n.kids[0]];
+        n.kids.forEach((k) => cut(k, [...p, k.san]));
+      };
+      cut(rep(), []);
+      persist();
+      msg = 'Opgeruimd: per stelling is alleen je hoofdzet over.';
+      render();
     });
     panel.querySelectorAll<HTMLElement>('[data-line]').forEach((b) => {
       b.onclick = () => {
@@ -702,6 +733,21 @@ export function mount(root: HTMLElement): () => void {
     return myItems().filter((p) => (d.srs[keyOfItem(p)]?.due ?? 0) <= now);
   }
 
+  let branchList: VNode[] = [];
+  /** Per zet van de tegenstander: hoe goed ken je je antwoord daartegen? */
+  function branchChips(): string {
+    const res = buildMap({ side, book: book!, fenOf, maxDepth: 99, expanded: new Set(), showGhosts: false, showTraps: false });
+    branchList = [];
+    if (res) {
+      const nodes = side === 'white' ? (res.root.kind === 'hub' ? res.root.kids.flatMap((k) => k.kids) : res.root.kids) : res.root.kids;
+      branchList = nodes.filter((n) => n.kind === 'move');
+    }
+    if (!branchList.length) return '';
+    return `<h4>Oefen je antwoord tegen...</h4>
+      <div class="chips">${branchList.map((n, i) => `<button class="chip-btn branch" data-br="${i}" title="${esc(n.sub)}"><i class="dotc" style="background:${heat(n.m)}"></i><b>${esc(moveLabel(n.path))}</b>${n.sub ? `<span class="muted small">${esc(n.sub.slice(0, 22))}</span>` : ''}<span class="muted small">${n.known}/${n.lines}</span></button>`).join('')}</div>
+      <p class="muted small">Kies waartegen je wilt oefenen, of start hieronder de herhaling van alles wat aan de beurt is.</p>`;
+  }
+
   function renderPractice() {
     const items = myItems();
     const due = dueItems();
@@ -718,10 +764,17 @@ export function mount(root: HTMLElement): () => void {
         <p class="muted">Je krijgt stellingen uit je eigen repertoire. Speel zelf de juiste zet. Wat je fout doet, komt vaker terug; wat je goed doet, steeds minder vaak.</p>
         <div class="stats"><div><b>${items.length}</b><small>stellingen</small></div><div><b>${due.length}</b><small>nu aan de beurt</small></div><div><b>${learned}</b><small>goed geleerd</small></div></div>
         ${pr.stage === 'summary' ? `<div class="explain mine"><div class="who">Klaar<span class="mvtag">${pr.ok} goed, ${pr.wrong} fout</span></div><p>${pr.wrong === 0 ? 'Foutloos. Alles zat er in.' : 'Wat fout ging, komt snel terug.'}</p></div>` : ''}
+        ${branchChips()}
         <label class="switch"><input type="checkbox" id="notes" ${showNotes ? 'checked' : ''}/><span>Uitleg en valstrikken tonen na elke zet</span></label>
         <div class="actions"><button class="primary" id="go">${icon('play')} ${due.length ? `Start herhaling (${Math.min(due.length, 8)} stellingen)` : 'Alles is bij. Oefen toch'}</button>
           <button id="rnd">${icon('shuffle')} Willekeurige lijn</button></div>`;
       $<HTMLInputElement>(panel, '#notes').onchange = (e) => (showNotes = (e.target as HTMLInputElement).checked);
+      panel.querySelectorAll<HTMLElement>('[data-br]').forEach((b) => {
+        b.onclick = () => {
+          scope = [...branchList[+b.dataset.br!].path];
+          startPractice(false);
+        };
+      });
       panel.querySelector<HTMLElement>('#allscope')?.addEventListener('click', () => {
         scope = [];
         renderPractice();
@@ -737,7 +790,7 @@ export function mount(root: HTMLElement): () => void {
       <div class="feedback">${pr.fb}</div>
       <div class="actions"><button id="hint" ${pr.stage === 'ask' ? '' : 'disabled'}>${icon('lightbulb')} Hint</button>
         <button id="show" ${pr.stage === 'ask' ? '' : 'disabled'}>Toon de zet</button>
-        <button id="skip">${icon('skip-forward')} Overslaan</button><button id="stop">Stoppen</button></div>`;
+        <button id="skip">${icon('skip-forward')} Overslaan</button><button id="stop">Stoppen</button></div>${KEYS_HINT}`;
     $(panel, '#hint').onclick = () => practiceHint(false);
     $(panel, '#show').onclick = () => practiceHint(true);
     $(panel, '#skip').onclick = () => {
@@ -865,7 +918,7 @@ export function mount(root: HTMLElement): () => void {
         pr.ok++;
       }
       path.push(kid.san);
-      showPos({ movable: null });
+      showPos({ movable: null, badge: { sq: lastMoveOf(path)?.[1] ?? '', text: '✓', color: '#4fb286' } });
       pr.fb = `<div class="explain mine"><div class="who"><span class="okmark">${icon('check-circle')}</span> Goed<span class="mvtag">${esc(num(path, path.length - 1))}${esc(kid.san)}</span></div>${kid.trap ? '<p class="tagline">Dit is een valstrik of let-op-punt.</p>' : ''}${showNotes && kid.note ? `<p>${esc(kid.note)}</p>` : ''}</div>`;
       pr.stage = 'playing';
       renderPractice();
@@ -883,7 +936,10 @@ export function mount(root: HTMLElement): () => void {
     const main = node.kids[0];
     pr.fb = `<div class="explain bad"><div class="who">Niet de zet uit je repertoire</div><p>Probeer het nog eens${pr.mistakes >= 2 ? '. De pijl laat de zet zien.' : '.'}</p>${pr.mistakes >= 3 && main?.note && showNotes ? `<p class="muted small">Denk hieraan: ${esc(main.note)}</p>` : ''}</div>`;
     if (pr.mistakes >= 2) practiceHint(false, true);
-    showPos({ movable: side, arrows: pr.hint ? [pr.hint] : [] });
+    showPos({ movable: side, arrows: pr.hint ? [pr.hint] : [], badge: { sq: m.to, text: '✗', color: '#ca3431' } });
+    window.setTimeout(() => {
+      if (!disposed && pr.stage === 'ask') showPos({ movable: side, arrows: pr.hint ? [pr.hint] : [] });
+    }, 900);
     renderPractice();
   }
 
@@ -1036,7 +1092,9 @@ export function mount(root: HTMLElement): () => void {
       host.innerHTML = `
         <div class="thead"><h3>${esc(pathText(p))}</h3><span class="tag warn-tag">Niet voorbereid</span></div>
         <p class="muted">${esc(op?.name ?? v.sub)}. Dit is een veelgespeeld antwoord waar je nog niets voor hebt.</p>
-        <div class="actions"><button class="primary" id="mprep">${icon('plus')} Bereid voor</button><button id="mgo">${icon('tree-structure')} Open in Bouwen</button></div>`;
+        <div id="chooser">${chooserHtml(p)}</div>
+        <div class="actions"><button id="mprep" title="Voegt alleen deze zet van de tegenstander toe, zonder jouw antwoord">${icon('plus')} Alleen dit antwoord noteren</button><button id="mgo">${icon('tree-structure')} Verken in Bouwen</button></div>`;
+      wireChooser(host as HTMLElement, p);
       $(host as HTMLElement, '#mprep').onclick = () => {
         addPath(rep(), p);
         persist();
@@ -1055,11 +1113,13 @@ export function mount(root: HTMLElement): () => void {
       <div class="knownbar"><div class="progress"><div style="width:${v.m * 100}%;background:${heat(v.m)}"></div></div>
         <span><b>${v.known}</b> van <b>${v.lines}</b> lijnen goed bekend${unseen > 0 ? `, nog ${unseen} te leren` : ''} (${pct(v.m)})</span></div>
       ${node?.note ? `<div class="explain mine"><p>${esc(node.note)}</p></div>` : ''}
+      ${isMyTurn(side, p) && !(node?.kids.length) && p.length ? `<div id="chooser">${chooserHtml(p)}</div>` : ''}
       <div class="actions">
         <button id="mgo">${icon('tree-structure')} Open in Bouwen</button>
         <button class="primary" id="mpr">${icon('target')} Oefen deze tak</button>
         ${v.kids.length || v.hidden ? `<button id="mex">${v.hidden ? icon('arrows-out-simple') + ' Uitklappen' : icon('arrows-in-simple') + ' Inklappen'}</button>` : ''}
       </div>`;
+    if (host.querySelector('#chooser')) wireChooser(host as HTMLElement, p);
     $(host as HTMLElement, '#mgo').onclick = () => goBuild(p);
     $(host as HTMLElement, '#mpr').onclick = () => goPractice(p);
     const ex = host.querySelector<HTMLElement>('#mex');
@@ -1074,6 +1134,68 @@ export function mount(root: HTMLElement): () => void {
         }
         renderMap();
       };
+  }
+
+
+  let mapQuery = '';
+  let lastChoices: { name: string; eco: string; san: string[] }[] = [];
+
+  /** Openingen uit de lijst die na deze zetten volgen, zodat je er bewust één kunt kiezen. */
+  function choicesAfter(p: string[]) {
+    const seen = new Set<string>();
+    const out: { name: string; eco: string; san: string[] }[] = [];
+    for (const o of book!.list) {
+      if (o.san.length <= p.length || !p.every((x, i) => o.san[i] === x) || seen.has(o.name)) continue;
+      seen.add(o.name);
+      out.push(o);
+    }
+    return out.sort((a, b) => a.san.length - b.san.length);
+  }
+
+  function chooserHtml(p: string[]): string {
+    const all = choicesAfter(p);
+    const q = mapQuery.trim().toLowerCase();
+    lastChoices = (q ? all.filter((o) => q.split(/\s+/).every((w) => o.name.toLowerCase().includes(w))) : all).slice(0, 14);
+    const bm = bookMoves(book!, fenOf(p)).slice(0, 6);
+    return `<h4>Kies je opening hiertegen</h4>
+      <p class="muted small">Alleen wat je hier kiest komt in je repertoire. Verkennen in Bouwen voegt niets toe.</p>
+      <input id="cq" class="search" placeholder="Zoek op naam, bijvoorbeeld Alapin of Rossolimo" value="${esc(mapQuery)}" />
+      ${lastChoices.length ? `<div class="gamelist all choices">${lastChoices.map((o, i) => `<div class="opitem"><div class="opinfo"><b>${esc(o.name)}</b><span>${o.eco}, jouw zet ${esc(num(p, p.length) + o.san[p.length])}, daarna ${esc(o.san.slice(p.length + 1, p.length + 6).join(' ')) || '...'}</span></div><button class="mini-btn primary" data-pick="${i}">${icon('check')} Kies</button></div>`).join('')}</div>` : '<p class="muted small">Geen openingen uit de lijst voor deze stelling. Kies hieronder een enkele zet.</p>'}
+      ${bm.length ? `<h4>Of kies alleen een zet</h4><div class="chips">${bm.map((b) => `<button class="chip" data-mv="${esc(b.san)}"><b>${esc(num(p, p.length) + b.san)}</b><span>${esc(b.sample.name)}</span></button>`).join('')}</div>` : ''}`;
+  }
+
+  function wireChooser(host: HTMLElement, p: string[]) {
+    const input = host.querySelector<HTMLInputElement>('#cq');
+    if (input)
+      input.oninput = () => {
+        mapQuery = input.value;
+        const pos = input.selectionStart;
+        const box = host.querySelector<HTMLElement>('#chooser')!;
+        box.innerHTML = chooserHtml(p);
+        wireChooser(host, p);
+        const again = host.querySelector<HTMLInputElement>('#cq')!;
+        again.focus();
+        again.setSelectionRange(pos, pos);
+      };
+    host.querySelectorAll<HTMLElement>('[data-pick]').forEach((b) => {
+      b.onclick = () => {
+        const o = lastChoices[+b.dataset.pick!];
+        addPath(rep(), o.san);
+        persist();
+        mapSel = idOf(p);
+        mapExpanded.add(idOf(p));
+        renderMap();
+      };
+    });
+    host.querySelectorAll<HTMLElement>('[data-mv]').forEach((b) => {
+      b.onclick = () => {
+        addPath(rep(), [...p, b.dataset.mv!]);
+        persist();
+        mapSel = idOf(p);
+        mapExpanded.add(idOf(p));
+        renderMap();
+      };
+    });
   }
 
   function goBuild(p: string[]) {
@@ -1411,6 +1533,7 @@ export function mount(root: HTMLElement): () => void {
   }
 
   function bumpTrap(id: string, ok: boolean) {
+    bump();
     const s = tstats();
     const e = (s[id] ??= { ok: 0, fail: 0 });
     if (ok) e.ok++;
@@ -1449,7 +1572,7 @@ export function mount(root: HTMLElement): () => void {
         <button id="phint" ${puzzleRow && !puzzleSolved ? '' : 'disabled'}>${icon('lightbulb')} Hint</button>
         <button id="pshow" ${puzzleRow && !puzzleSolved ? '' : 'disabled'}>Toon de oplossing</button></div>
       <div class="feedback" id="psay">${puzzleSay}</div>
-      <p class="muted small">Fout gedaan? Dan komt de puzzel later terug bij Puzzels.</p>`;
+      <p class="muted small">Fout gedaan? Dan komt de puzzel later terug bij Puzzels.</p>${KEYS_HINT}`;
     host.querySelectorAll<HTMLElement>('[data-f]').forEach((b) => {
       b.onclick = () => {
         fam = b.dataset.f!;
@@ -1484,6 +1607,24 @@ export function mount(root: HTMLElement): () => void {
   /* =====================================================
      start
      ===================================================== */
+  const startRep = takeAutostart('rep');
+  const startTrap = takeAutostart('trap');
+  let pendingTrap: Trap | null = null;
+  if (startRep) {
+    side = startRep.side;
+    mode = 'practice';
+  } else if (startTrap) {
+    pendingTrap = TRAPS.find((t) => t.id === startTrap.id) ?? TRAPS[0];
+    side = pendingTrap.victim === 'white' ? 'black' : 'white';
+    mode = 'traps';
+    tmode = 'classic';
+  }
+  if (startRep || startTrap) {
+    save('repSide', side);
+    save('repMode', mode);
+    orient = side;
+  }
+  const unkeys = bindKeys({ h: '#hint, #phint, #thint', s: '#show, #pshow', enter: '#pnext, #go', n: '#pnext' });
   syncHead();
   applyLayout();
   renderSavebar();
@@ -1493,11 +1634,14 @@ export function mount(root: HTMLElement): () => void {
     if (disposed) return;
     book = b;
     pools = p;
+    if (pendingTrap) tv = { t: pendingTrap, phase: 'watch', i: 0, msg: '', done: false };
     render();
-    showPos({ movable: mode === 'build' ? 'both' : null });
+    showPos({ p: [], movable: mode === 'build' ? 'both' : null });
+    if (startRep) startPractice(false);
   });
 
   return () => {
+    unkeys();
     disposed = true;
     token++;
     runner.stop();

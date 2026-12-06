@@ -68,3 +68,23 @@ export function fmtEval(cp: number | null, mate: number | null): string {
 
 /** Winkans (0-100) voor wit op basis van centipawns (Lichess-formule). */
 export const winPct = (cp: number) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+
+/** Sneltoetsen voor oefenschermen. Klikt de eerste knop die bij de selector past (en niet uitgeschakeld is). */
+export function bindKeys(map: Record<string, string>): () => void {
+  const h = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target as HTMLElement;
+    if (t.matches?.('input,textarea,select')) return;
+    const sel = map[e.key.toLowerCase()];
+    if (!sel) return;
+    const el = Array.from(document.querySelectorAll<HTMLButtonElement>(sel)).find((b) => !b.disabled && b.offsetParent !== null);
+    if (el) {
+      e.preventDefault();
+      el.click();
+    }
+  };
+  window.addEventListener('keydown', h);
+  return () => window.removeEventListener('keydown', h);
+}
+
+export const KEYS_HINT = '<p class="keys">Sneltoetsen: <kbd>H</kbd> hint, <kbd>S</kbd> oplossing, <kbd>Enter</kbd> volgende.</p>';

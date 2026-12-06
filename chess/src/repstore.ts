@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
-import { load, save } from './util';
+import { bump } from './activity';
+import { fenKey, load, save } from './util';
 import { repertoire as oldRepertoire } from './store';
 
 /** Een zet in je repertoire. `kids` zijn de vervolgzetten (bij jouw beurt: jouw keuzes, anders: voorbereide antwoorden). */
@@ -140,6 +141,7 @@ export function mergeTree(side: Side, src: { san: string; note?: string; kids: u
 export const cardKey = (side: Side, fenKeyStr: string) => `${side}|${fenKeyStr}`;
 
 export function gradeCard(key: string, success: boolean) {
+  bump();
   const d = loadRep();
   const c = (d.srs[key] ??= { box: 0, due: 0, ok: 0, fail: 0 });
   if (success) {
@@ -188,4 +190,33 @@ export function exportPgn(side: Side): string {
     out.push(`[Event "Repertoire ${side === 'white' ? 'wit' : 'zwart'}, lijn ${i + 1}"]\n[Result "*"]\n\n${parts.join(' ')} *\n`);
   });
   return out.join('\n');
+}
+
+/* ---------- tellingen voor het startscherm ---------- */
+/** Stellingen waar jij een zet moet kiezen, met hoeveel er nu aan de beurt zijn en hoe goed je ze kent (0 tot 1). */
+export function repStats(side: Side): { total: number; due: number; mastery: number } {
+  const d = loadRep();
+  const now = Date.now();
+  let total = 0;
+  let due = 0;
+  let sum = 0;
+  const walk = (n: RNode, p: string[], c: Chess) => {
+    if (n.kids.length && isMyTurn(side, p)) {
+      total++;
+      const card = d.srs[cardKey(side, fenKey(c.fen()))];
+      if (!card || card.due <= now) due++;
+      sum += card ? Math.min(1, card.box / 4) : 0;
+    }
+    for (const k of n.kids) {
+      const g = new Chess(c.fen());
+      try {
+        g.move(k.san);
+      } catch {
+        continue;
+      }
+      walk(k, [...p, k.san], g);
+    }
+  };
+  walk(d[side], [], new Chess());
+  return { total, due, mastery: total ? sum / total : 0 };
 }

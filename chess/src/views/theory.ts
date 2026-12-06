@@ -2,7 +2,8 @@ import { Chess } from 'chess.js';
 import { Board, type UserMove } from '../board';
 import { evWin, liveEngine, lineToEv, sameStrength } from '../engine';
 import { addPuzzles, puzzles, recordPuzzle, savePuzzles, type Puzzle } from '../store';
-import { $, esc, fmtEval, load, save, sleep, uciToSan } from '../util';
+import { takeAutostart } from '../plan';
+import { $, KEYS_HINT, bindKeys, esc, fmtEval, load, save, sleep, uciToSan } from '../util';
 
 interface Lesson {
   id: string;
@@ -295,6 +296,8 @@ export function mount(root: HTMLElement): () => void {
     solvedState = false;
     handler = puzzleMove;
     ctl.innerHTML = `<button id="hint"><i class="ph ph-lightbulb"></i> Hint</button><button id="show">Toon oplossing</button><button id="nx">Volgende <i class="ph ph-caret-right"></i></button>`;
+    panel.querySelector('.keys')?.remove();
+    panel.insertAdjacentHTML('beforeend', KEYS_HINT);
     $(ctl, '#hint').onclick = () => hintPuzzle(false);
     $(ctl, '#show').onclick = () => hintPuzzle(true);
     $(ctl, '#nx').onclick = () => nextPuzzle(filter);
@@ -398,8 +401,14 @@ export function mount(root: HTMLElement): () => void {
       nextPuzzle('tag:' + start.tag);
     } else if (start.tab === 'end' && start.lesson) startLesson(LESSONS.find((l) => l.id === start.lesson)!);
   }
+  if (takeAutostart('puzzles')) {
+    $(root, '#tt [data-t=puz]').click();
+    nextPuzzle('all');
+  }
+  const unkeys = bindKeys({ h: '#hint', s: '#show', enter: '#nx', n: '#nx' });
 
   return () => {
+    unkeys();
     disposed = true;
     liveEngine().stop();
     board.destroy();

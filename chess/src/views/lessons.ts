@@ -4,7 +4,9 @@ import { ALL_LESSONS, MODULES, lessonById, type Lesson } from '../lessons';
 import { miniBoard } from '../mini';
 import { PuzzleRunner } from '../puzzlerun';
 import { addPuzzles, recordPuzzle } from '../store';
-import { $, esc, load, save } from '../util';
+import { bump } from '../activity';
+import { takeAutostart } from '../plan';
+import { $, KEYS_HINT, bindKeys, esc, load, save } from '../util';
 
 type Row = [string, string, string, number]; // id, fen, moves, rating
 interface Pool {
@@ -108,6 +110,7 @@ export function mount(root: HTMLElement): () => void {
         if (el) el.innerHTML = html;
       },
       solved: (clean) => {
+        if (clean) bump();
         solvedCurrent = true;
         if (clean) cleanCount++;
         if (step === 'practice') renderPractice();
@@ -357,7 +360,7 @@ export function mount(root: HTMLElement): () => void {
           ? `<div class="actions"><button class="primary" id="next">${idx + 1 < set.length ? 'Volgende puzzel' : 'Les afronden'} ${icon('caret-right')}</button></div>`
           : ''
       }
-      <p class="muted small">Een puzzel die je fout hebt gedaan komt later terug bij Puzzels (herhaling).</p>`;
+      <p class="muted small">Een puzzel die je fout hebt gedaan komt later terug bij Puzzels (herhaling).</p>${KEYS_HINT}`;
     wireHead();
     $(panel, '#hint').onclick = () => runner?.hint(false);
     $(panel, '#show').onclick = () => runner?.hint(true);
@@ -416,8 +419,15 @@ export function mount(root: HTMLElement): () => void {
   }
 
   renderCatalog();
+  const auto = takeAutostart('lesson');
+  if (auto) {
+    const l = lessonById(auto.id);
+    if (l) void openLesson(l);
+  }
+  const unkeys = bindKeys({ h: '#hint', s: '#show', enter: '#next', n: '#next' });
 
   return () => {
+    unkeys();
     disposed = true;
     runner?.stop();
     board?.destroy();

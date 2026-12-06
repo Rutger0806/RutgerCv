@@ -1,3 +1,4 @@
+import { bump } from './activity';
 import { load, save } from './util';
 
 export interface Settings {
@@ -49,6 +50,7 @@ export function addPuzzles(items: Omit<Puzzle, 'box' | 'due' | 'solved' | 'faile
 }
 
 export function recordPuzzle(id: string, success: boolean) {
+  bump();
   const all = puzzles();
   const p = all.find((x) => x.id === id);
   if (!p) return;
