@@ -39,6 +39,8 @@ export interface MapOpts {
   expanded: Set<string>;
   showGhosts: boolean;
   showTraps: boolean;
+  /** Veelgespeelde antwoorden van de tegenstander (bijv. uit de verkenner). Anders: de ECO-lijst. */
+  replies?: (p: string[]) => { san: string; sub: string }[] | null;
 }
 
 export interface MapResult {
@@ -133,10 +135,11 @@ export function buildMap(o: MapOpts): MapResult | null {
     // ontbrekende, veelgespeelde antwoorden van de tegenstander
     if (o.showGhosts && open && !isMyTurn(o.side, p) && p.length <= 9) {
       const have = new Set(n.kids.map((k) => k.san));
-      for (const b of bookMoves(o.book, o.fenOf(p)).slice(0, 5)) {
+      const cands = o.replies?.(p) ?? bookMoves(o.book, o.fenOf(p)).slice(0, 5).map((b) => ({ san: b.san, sub: b.sample.name.split(':').slice(-1)[0].trim() }));
+      for (const b of cands) {
         if (have.has(b.san)) continue;
         const gp = [...p, b.san];
-        const g = mk('ghost', gp, moveLabel(gp), b.sample.name.split(':').slice(-1)[0].trim(), depth + 1);
+        const g = mk('ghost', gp, moveLabel(gp), b.sub, depth + 1);
         g.m = 0;
         g.lines = 0;
         v.kids.push(g);

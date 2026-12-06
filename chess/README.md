@@ -25,3 +25,9 @@ De publieke Chess.com-API geeft bij gereviewde partijen het veld `accuracies`. D
 - 13 gereviewde partijen (26 kanten, rating ~1000–1100): nauwkeurigheid = gemiddelde van `100·exp(−0,16·winkansverlies)`. Fout t.o.v. Chess.com: 14,7 → 5,1 punten.
 - Labels (onnauwkeurig ≥5%, fout ≥12%, blunder ≥26%, geweldig = enige zet met ≥25% verschil, Miss na een fout van de tegenstander) zijn afgesteld op één partij met bekende labelaantallen. Dat is een kleine steekproef: meer voorbeelden (screenshot van de labeltelling + link) maken het beter.
 - Scripts: `scripts/calibrate/` (`harvest.mjs` draait Stockfish over `cal.json`, `fit.py` fit de formule).
+
+## Zijlijnen uit echte partijen (verkenner)
+
+`public/data/explorer.json` bevat de eerste 14 halve zetten van ca. 825.000 Lichess-partijen (Elo van beide spelers minimaal 1400, geen bullet; CC0-data) met aantallen en uitslagen. De repertoire-kaart en de keuzelijst gebruiken die om te tonen wat tegenstanders echt spelen (met percentage), ook als de ECO-lijst er geen naam voor heeft. Zeldzame of diepe lijnen ontbreken; daarvoor is er de knop "Laat de engine suggesties geven".
+
+Opnieuw bouwen: `python3 scripts/build-explorer.py <lichess_db_standard_rated_*.pgn.zst>` (zie het script voor opties).

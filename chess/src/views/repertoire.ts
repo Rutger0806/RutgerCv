@@ -4,6 +4,7 @@ import { bookMoves, loadBook, type Book } from '../book';
 import { COURSES, buildTree } from '../courses';
 import { buildMap, heat, idOf, moveLabel, type MapResult, type VNode } from '../repmap';
 import { liveEngine, sameStrength } from '../engine';
+import { loadExplorer, mainLine, movesAt, pct as epct, scoreOf, type ExplorerData } from '../explorer';
 import { PuzzleRunner } from '../puzzlerun';
 import {
   addPath, cardKey, countNodes, exportJson, exportPgn, gradeCard, importJson, isMyTurn, lines, loadRep, mergeTree,
@@ -72,6 +73,7 @@ export function mount(root: HTMLElement): () => void {
   let viewing: { t: Trap; i: number } | null = null;
 
   // ----- kaart
+  let explorer: ExplorerData | null = null;
   let mapDepth = 6;
   let mapGhosts = true;
   let mapTraps = false;
@@ -762,7 +764,7 @@ export function mount(root: HTMLElement): () => void {
   let branchList: VNode[] = [];
   /** Per zet van de tegenstander: hoe goed ken je je antwoord daartegen? */
   function branchChips(): string {
-    const res = buildMap({ side, book: book!, fenOf, maxDepth: 99, expanded: new Set(), showGhosts: false, showTraps: false });
+    const res = buildMap({ side, book: book!, fenOf, maxDepth: 99, expanded: new Set(), showGhosts: false, showTraps: false, replies: ghostReplies });
     branchList = [];
     if (res) {
       const nodes = side === 'white' ? (res.root.kind === 'hub' ? res.root.kids.flatMap((k) => k.kids) : res.root.kids) : res.root.kids;
@@ -928,9 +930,11 @@ export function mount(root: HTMLElement): () => void {
   async function opponentMove(node: RNode) {
     if (fillGaps && path.length <= 9 && Math.random() < 0.35) {
       const known = new Set(node.kids.map((k) => k.san));
-      const cand = bookMoves(book!, fenOf(path)).filter((b) => !known.has(b.san)).slice(0, 5);
+      const cand = explorer
+        ? movesAt(explorer, path, 8).filter((m) => !known.has(m.san) && m.share >= 0.03 && m.n >= 20).slice(0, 5).map((m) => m.san)
+        : bookMoves(book!, fenOf(path)).filter((b) => !known.has(b.san)).slice(0, 5).map((b) => b.san);
       if (cand.length) {
-        void gapMove(cand.map((c) => c.san));
+        void gapMove(cand);
         return;
       }
     }
@@ -1034,8 +1038,19 @@ export function mount(root: HTMLElement): () => void {
   const pct = (m: number) => `${Math.round(m * 100)}%`;
   let mapRes: MapResult | null = null;
 
+  /** Veelgespeelde antwoorden van de tegenstander uit echte partijen (valt terug op de ECO-lijst). */
+  const ghostReplies = (p: string[]) => {
+    if (!explorer) return null;
+    const ms = movesAt(explorer, p, 8).filter((m) => m.share >= 0.03 && m.n >= 25).slice(0, 5);
+    if (!ms.length) return null;
+    return ms.map((m) => {
+      const nm = book!.nameAt.get(fenKey(fenOf([...p, m.san])));
+      return { san: m.san, sub: `${epct(m.share)}${nm ? ' ' + nm.name.split(':').slice(-1)[0].trim() : ''}` };
+    });
+  };
+
   function renderMap() {
-    const res = buildMap({ side, book: book!, fenOf, maxDepth: mapDepth, expanded: mapExpanded, showGhosts: mapGhosts, showTraps: mapTraps });
+    const res = buildMap({ side, book: book!, fenOf, maxDepth: mapDepth, expanded: mapExpanded, showGhosts: mapGhosts, showTraps: mapTraps, replies: ghostReplies });
     mapRes = res;
     if (!res) {
       panel.innerHTML = `<h2 class="ctitle">Kaart</h2><p>Je ${side === 'white' ? 'witte' : 'zwarte'} repertoire is nog leeg. Voeg bij <b>Bouwen</b> lijnen toe, bijvoorbeeld door een cursus over te nemen. Dan verschijnt hier je woordenweb.</p>`;
@@ -1230,12 +1245,14 @@ export function mount(root: HTMLElement): () => void {
   }
 
 
+  const label2 = (p: string[], m: string) => num(p, p.length) + m;
   let mapQuery = '';
   type Opt =
     | { kind: 'op'; name: string; eco: string; san: string[] }
     | { kind: 'trap'; t: Trap }
     | { kind: 'course'; id: string }
-    | { kind: 'mv'; san: string };
+    | { kind: 'mv'; san: string }
+    | { kind: 'line'; san: string[] };
   let opts: Opt[] = [];
 
   /** Openingen uit de lijst die na deze zetten volgen. */
@@ -1267,15 +1284,14 @@ export function mount(root: HTMLElement): () => void {
       const line = c.line.map((m) => (typeof m === 'string' ? m : m[0]));
       return line.length > p.length && p.every((x, i) => line[i] === x);
     });
-    // openingen, per zet van jou
+    // openingen uit de lijst, per zet van jou
     const all = choicesAfter(p).filter((o) => matches(o.name));
-    const bm = bookMoves(book!, fenOf(p));
-    const groups = new Map<string, typeof all>();
-    for (const o of all) {
-      const m = o.san[p.length];
-      groups.set(m, [...(groups.get(m) ?? []), o]);
-    }
-    const order = [...groups.keys()].sort((a, b) => (bm.findIndex((x) => x.san === a) + 99) % 99 - ((bm.findIndex((x) => x.san === b) + 99) % 99));
+    const eco = new Map<string, typeof all>();
+    for (const o of all) eco.set(o.san[p.length], [...(eco.get(o.san[p.length]) ?? []), o]);
+    // wat er in echte partijen gespeeld wordt
+    const em = explorer ? movesAt(explorer, p, 12).filter((m) => m.n >= 3) : [];
+    const cand: string[] = em.filter((m) => m.share >= 0.015 || eco.has(m.san)).map((m) => m.san);
+    for (const m of eco.keys()) if (!cand.includes(m)) cand.push(m);
     const label = (m: string) => num(p, p.length) + m;
 
     const trapHtml = traps
@@ -1284,13 +1300,20 @@ export function mount(root: HTMLElement): () => void {
     const courseHtml = courses
       .map((c) => `<div class="opitem"><div class="opinfo"><b>${icon('graduation-cap')} ${esc(c.name)}</b><span>mijn cursus, met uitleg per zet</span></div><button class="mini-btn primary" data-opt="${nm({ kind: 'course', id: c.id })}">${icon('check')} Kies</button></div>`)
       .join('');
-    const groupHtml = order
-      .slice(0, q ? 12 : 7)
+    const groupHtml = cand
+      .filter((m) => !q || eco.has(m) || label(m).toLowerCase().includes(q))
+      .slice(0, q ? 14 : 8)
       .map((m) => {
-        const list = groups.get(m)!;
-        return `<div class="cgroup"><div class="cg-head"><span><b>${esc(label(m))}</b> <span class="muted small">${esc(list[0].name.split(':')[0])}</span></span>
+        const list = eco.get(m) ?? [];
+        const e = em.find((x) => x.san === m);
+        const cont = explorer ? mainLine(explorer, [...p, m], 8) : [];
+        const full = [...p, m, ...cont];
+        const lineName = openingOf(full)?.name;
+        return `<div class="cgroup"><div class="cg-head"><span><b>${esc(label(m))}</b> ${e ? `<span class="muted small">${epct(e.share)} van de partijen, jij scoort ${epct(scoreOf(e, side))} (${e.n} partijen)</span>` : ''}</span>
           <button class="mini-btn" data-opt="${nm({ kind: 'mv', san: m })}" title="Alleen deze zet kiezen">Alleen de zet</button></div>
-          ${list.slice(0, 4).map((o) => `<div class="opitem"><div class="opinfo"><b>${esc(o.name)}</b><span>${o.eco}, daarna ${esc(o.san.slice(p.length + 1, p.length + 7).join(' ')) || '...'}</span></div><button class="mini-btn primary" data-opt="${nm({ kind: 'op', name: o.name, eco: o.eco, san: o.san })}">${icon('check')} Kies</button></div>`).join('')}</div>`;
+          ${list.slice(0, 4).map((o) => `<div class="opitem"><div class="opinfo"><b>${esc(o.name)}</b><span>${o.eco}, daarna ${esc(o.san.slice(p.length + 1, p.length + 7).join(' ')) || '...'}</span></div><button class="mini-btn primary" data-opt="${nm({ kind: 'op', name: o.name, eco: o.eco, san: o.san })}">${icon('check')} Kies</button></div>`).join('')}
+          ${cont.length ? `<div class="opitem"><div class="opinfo"><b>${list.length ? 'Meest gespeelde voortzetting' : 'Zijlijn zonder naam'}${lineName && !list.length ? ` <span class="muted small">(${esc(lineName)})</span>` : ''}</b><span>${esc(m)} ${esc(cont.join(' '))}</span></div><button class="mini-btn primary" data-opt="${nm({ kind: 'line', san: full })}">${icon('check')} Kies deze lijn</button></div>` : ''}
+        </div>`;
       })
       .join('');
 
@@ -1301,7 +1324,9 @@ export function mount(root: HTMLElement): () => void {
       ${trapHtml ? `<h4>Valstrikken die je hier kunt zetten</h4>${trapHtml}` : ''}
       ${courseHtml ? `<h4>Mijn cursussen (met uitleg)</h4>${courseHtml}` : ''}
       ${groupHtml ? `<h4>Openingen, per zet</h4>${groupHtml}` : ''}
-      ${none ? '<p class="muted small">Niets gevonden voor deze stelling.</p>' : ''}`;
+      ${none ? '<p class="muted small">Niets gevonden voor deze stelling in de lijst of in echte partijen.</p>' : ''}
+      <div class="actions"><button id="eng" title="Stockfish zoekt de drie beste zetten en laat de vervolglijn zien">${icon('cpu')} Laat de engine suggesties geven</button></div>
+      <div id="engres"></div>`;
   }
 
   /** Verwerkt een keuze uit het keuzemenu. `after` draait daarna (opnieuw tekenen of verdergaan met oefenen). */
@@ -1318,11 +1343,36 @@ export function mount(root: HTMLElement): () => void {
         again.focus();
         again.setSelectionRange(pos, pos);
       };
+    host.querySelector<HTMLElement>('#eng')?.addEventListener('click', async () => {
+      const box = host.querySelector<HTMLElement>('#engres')!;
+      box.innerHTML = '<p class="muted small">Engine denkt na...</p>';
+      const fen = fenOf(p);
+      const lines = await liveEngine().analyse(fen, { depth: 14, multipv: 3 });
+      if (disposed || !lines.length) return;
+      box.innerHTML = `<h4>Engine-suggesties (geen opening met naam, wel sterk)</h4>${lines
+        .map((l) => {
+          const c = new Chess(fen);
+          const sans: string[] = [];
+          for (const u of l.pv.slice(0, 7)) {
+            try {
+              sans.push(c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san);
+            } catch {
+              break;
+            }
+          }
+          const cp = (l.mate != null ? (l.mate > 0 ? 1 : -1) * 10000 : l.cp ?? 0) * (side === 'white' ? 1 : -1);
+          const ev = l.mate != null ? `mat in ${Math.abs(l.mate)}` : `${cp >= 0 ? '+' : ''}${(cp / 100).toFixed(1)}`;
+          return `<div class="opitem"><div class="opinfo"><b>${esc(label2(p, sans[0]))} <span class="muted small">${ev} voor jou</span></b><span>${esc(sans.join(' '))}</span></div><button class="mini-btn primary" data-opt="${opts.push({ kind: 'line', san: [...p, ...sans] }) - 1}">${icon('check')} Kies deze lijn</button></div>`;
+        })
+        .join('')}`;
+      wireChooser(host, p, after);
+    });
     host.querySelectorAll<HTMLElement>('[data-opt]').forEach((b) => {
       b.onclick = () => {
         const o = opts[+b.dataset.opt!];
         if (o.kind === 'op') addPath(rep(), o.san);
         else if (o.kind === 'mv') addPath(rep(), [...p, o.san]);
+        else if (o.kind === 'line') addPath(rep(), o.san);
         else if (o.kind === 'trap') addTrapToRep(o.t);
         else {
           const c = COURSES.find((x) => x.id === o.id)!;
@@ -1767,10 +1817,11 @@ export function mount(root: HTMLElement): () => void {
   renderSavebar();
   showPos({ movable: mode === 'build' ? 'both' : null });
   panel.innerHTML = '<p class="muted">Openingsboek laden...</p>';
-  void Promise.all([loadBook(), loadOpeningPuzzles()]).then(([b, p]) => {
+  void Promise.all([loadBook(), loadOpeningPuzzles(), loadExplorer()]).then(([b, p, ex]) => {
     if (disposed) return;
     book = b;
     pools = p;
+    explorer = ex;
     if (pendingTrap) tv = { t: pendingTrap, phase: 'watch', i: 0, msg: '', done: false };
     render();
     showPos({ p: [], movable: mode === 'build' ? 'both' : null });
