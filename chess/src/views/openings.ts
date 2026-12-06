@@ -2,6 +2,7 @@ import { Chess } from 'chess.js';
 import { Board, type UserMove } from '../board';
 import { bookMoves, loadBook, type Book, type Opening } from '../book';
 import { COURSES, LEVEL, buildTree, type Course, type TNode } from '../courses';
+import { addLine } from '../repstore';
 import { repertoire, saveRepertoire, type RepLine } from '../store';
 import { liveEngine, sameStrength } from '../engine';
 import { miniBoard } from '../mini';
@@ -117,11 +118,9 @@ export function mount(root: HTMLElement): () => void {
   let rMsg = '';
   let rHint: { from: string; to: string } | null = null;
 
-  const startSrc = load<string | null>('openingsStart', null);
-  if (startSrc) {
+  if (load<string | null>('openingsStart', null)) {
     save('openingsStart', null);
-    mode = 'rep';
-    rSource = startSrc;
+    location.hash = 'repertoire';
   }
 
   void loadBook().then((b) => {
@@ -275,6 +274,10 @@ export function mount(root: HTMLElement): () => void {
 
   $(root, '#modeTabs').addEventListener('click', (e) => {
     const m = (e.target as HTMLElement).closest('button')?.dataset.m as Mode | undefined;
+    if (m === 'rep') {
+      location.hash = 'repertoire';
+      return;
+    }
     if (!m || m === mode) return;
     window.clearTimeout(timer);
     practiceActive = false;
@@ -973,18 +976,9 @@ export function mount(root: HTMLElement): () => void {
         renderExplore();
       };
     });
-    const addLines = (ops: Opening[], s: 'white' | 'black') => {
-      const cur = repertoire();
-      const have = new Set(cur.map((l) => l.id));
-      let n = 0;
-      for (const o of ops) {
-        const id = `${s}:${o.san.join(' ')}`;
-        if (have.has(id)) continue;
-        cur.push({ id, eco: o.eco, name: o.name, san: o.san, side: s });
-        n++;
-      }
-      saveRepertoire(cur);
-      repMsg = `${n} lijn(en) toegevoegd aan je repertoire (${s === 'white' ? 'wit' : 'zwart'}).`;
+    const addLines = (ops: { san: string[]; name?: string; eco?: string }[], s: 'white' | 'black') => {
+      for (const o of ops) addLine(s, o.san);
+      repMsg = `${ops.length} lijn(en) toegevoegd aan je ${s === 'white' ? 'witte' : 'zwarte'} repertoire. Bekijk ze bij Repertoire.`;
       renderExplore();
     };
     panel.querySelectorAll<HTMLElement>('[data-w]').forEach((b) => (b.onclick = () => addLines([results[+b.dataset.w!]], 'white')));
@@ -996,7 +990,8 @@ export function mount(root: HTMLElement): () => void {
     }
     const cur = (s: 'white' | 'black') => () => {
       const op = openingName();
-      addLines([{ eco: op?.eco ?? '', name: op ? `${op.name} (+${hist.length - op.san.length})`.replace(' (+0)', '') : 'Eigen lijn', san: hist }], s);
+      void op;
+      addLines([{ san: hist }], s);
     };
     $(panel, '#addW').onclick = cur('white');
     $(panel, '#addB').onclick = cur('black');

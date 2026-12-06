@@ -3,7 +3,8 @@ import { coach } from '../coach';
 import { miniBoard } from '../mini';
 import { batchEngine } from '../engine';
 import { loadBook, type Book } from '../book';
-import { addPuzzles, hash, repertoire, savedGames, saveGames, saveRepertoire, saveSettings, settings } from '../store';
+import { addLine } from '../repstore';
+import { addPuzzles, hash, savedGames, saveGames, saveSettings, settings } from '../store';
 import { issuesFor, openingLeak, THEMES, type Issue, type OpeningLeak, type Phase, type Theme } from '../themes';
 import { $, esc, save } from '../util';
 
@@ -340,12 +341,10 @@ export function mount(root: HTMLElement): () => void {
     report.querySelectorAll<HTMLElement>('[data-leak]').forEach((b) => {
       b.onclick = () => {
         const l = leaks[+b.dataset.leak!];
-        const rep = repertoire();
-        const id = `${l.side}:${l.line.join(' ')}`;
-        if (!rep.some((r) => r.id === id)) rep.push({ id, eco: '', name: `${l.openingName} (dagtraining)`, san: l.line, side: l.side });
-        saveRepertoire(rep);
-        save('openingsStart', id);
-        go('openings');
+        addLine(l.side, l.line, `Dagtraining: je speelde ${l.mySan}, de theoriezet is ${l.bookSan}.`);
+        save('repSide', l.side);
+        save('repMode', 'practice');
+        go('repertoire');
       };
     });
     $(report, '#endBtn')?.addEventListener('click', () => {

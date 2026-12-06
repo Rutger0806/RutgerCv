@@ -9,6 +9,7 @@ type View = { mount: (root: HTMLElement) => () => void };
 const views: Record<string, () => Promise<View>> = {
   analyse: () => import('./views/analyse'),
   day: () => import('./views/day'),
+  repertoire: () => import('./views/repertoire'),
   lessons: () => import('./views/lessons'),
   openings: () => import('./views/openings'),
   theory: () => import('./views/theory'),
