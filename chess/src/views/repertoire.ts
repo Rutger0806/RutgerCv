@@ -2,6 +2,7 @@ import { Chess } from 'chess.js';
 import { Board, type Arrow, type UserMove } from '../board';
 import { bookMoves, loadBook, type Book } from '../book';
 import { COURSES, buildTree } from '../courses';
+import { buildMap, heat, idOf, type MapResult, type VNode } from '../repmap';
 import { liveEngine, sameStrength } from '../engine';
 import { PuzzleRunner } from '../puzzlerun';
 import {
@@ -12,7 +13,7 @@ import { addPuzzles, recordPuzzle } from '../store';
 import { TRAPS, familyKey, familyLabel, loadOpeningPuzzles, trapMoves, trapRole, trapsAt, type PRow, type Trap } from '../traps';
 import { $, esc, fenKey, load, save, sleep } from '../util';
 
-type Mode = 'build' | 'practice' | 'traps';
+type Mode = 'build' | 'map' | 'practice' | 'traps';
 
 const icon = (n: string) => `<i class="ph ph-${n}"></i>`;
 const num = (path: string[], i: number) => `${Math.floor(i / 2) + 1}${i % 2 === 0 ? '.' : '...'}`;
@@ -27,13 +28,14 @@ export function mount(root: HTMLElement): () => void {
       <div class="seg" id="sideSeg"><button data-s="white"><span class="dot w"></span> Wit</button><button data-s="black"><span class="dot b"></span> Zwart</button></div>
       <div class="seg" id="modeSeg">
         <button data-m="build">${icon('tree-structure')} Bouwen</button>
+        <button data-m="map">${icon('share-network')} Kaart</button>
         <button data-m="practice">${icon('target')} Oefenen</button>
         <button data-m="traps">${icon('warning-diamond')} Valstrikken</button>
       </div>
     </div>
   </div>
   <div class="savebar card" id="savebar"></div>
-  <div class="layout">
+  <div class="layout" id="layout">
     <div class="left">
       <div class="boardrow"><div class="board"></div></div>
       <div class="controls" id="ctl">
@@ -66,6 +68,16 @@ export function mount(root: HTMLElement): () => void {
   let msg = '';
   let query = '';
   let viewing: { t: Trap; i: number } | null = null;
+
+  // ----- kaart
+  let mapDepth = 3;
+  let mapGhosts = true;
+  let mapTraps = true;
+  let mapSel: string | null = null;
+  const mapExpanded = new Set<string>();
+  let vb = { x: 0, y: 0, w: 1000, h: 640 };
+  let mapFit = true;
+  let scope: string[] = [];
 
   // ----- oefenen
   type Stage = 'idle' | 'playing' | 'ask' | 'summary';
@@ -264,10 +276,21 @@ export function mount(root: HTMLElement): () => void {
     pr.stage = 'idle';
     puzzleRow = null;
     orient = side;
+    scope = [];
+    mapFit = true;
     syncHead();
+    applyLayout();
     renderSavebar();
     showPos({ movable: mode === 'build' ? 'both' : null });
     render();
+  }
+
+  /** In de kaart verdwijnt het bord en krijgt het paneel de volle breedte. */
+  function applyLayout() {
+    const lay = $(root, '#layout');
+    const was = lay.classList.contains('mapmode');
+    lay.classList.toggle('mapmode', mode === 'map');
+    if (was && mode !== 'map') window.setTimeout(() => board.cg.redrawAll(), 0);
   }
 
   function render() {
@@ -276,6 +299,7 @@ export function mount(root: HTMLElement): () => void {
       return;
     }
     if (mode === 'build') renderBuild();
+    else if (mode === 'map') renderMap();
     else if (mode === 'practice') renderPractice();
     else renderTraps();
   }
@@ -664,7 +688,7 @@ export function mount(root: HTMLElement): () => void {
   function myItems(): string[][] {
     const out: string[][] = [];
     const walk = (n: RNode, p: string[]) => {
-      if (n.kids.length && isMyTurn(side, p)) out.push(p);
+      if (n.kids.length && isMyTurn(side, p) && p.length >= scope.length && scope.every((x, i) => p[i] === x)) out.push(p);
       n.kids.forEach((k) => walk(k, [...p, k.san]));
     };
     walk(rep(), []);
@@ -690,6 +714,7 @@ export function mount(root: HTMLElement): () => void {
     if (pr.stage === 'idle' || pr.stage === 'summary') {
       panel.innerHTML = `
         <h2 class="ctitle">Oefenen</h2>
+        ${scope.length ? `<div class="notice">Je oefent alleen de tak na <b>${esc(pathText(scope))}</b>. <button class="link" id="allscope">Alles oefenen</button></div>` : ''}
         <p class="muted">Je krijgt stellingen uit je eigen repertoire. Speel zelf de juiste zet. Wat je fout doet, komt vaker terug; wat je goed doet, steeds minder vaak.</p>
         <div class="stats"><div><b>${items.length}</b><small>stellingen</small></div><div><b>${due.length}</b><small>nu aan de beurt</small></div><div><b>${learned}</b><small>goed geleerd</small></div></div>
         ${pr.stage === 'summary' ? `<div class="explain mine"><div class="who">Klaar<span class="mvtag">${pr.ok} goed, ${pr.wrong} fout</span></div><p>${pr.wrong === 0 ? 'Foutloos. Alles zat er in.' : 'Wat fout ging, komt snel terug.'}</p></div>` : ''}
@@ -697,13 +722,17 @@ export function mount(root: HTMLElement): () => void {
         <div class="actions"><button class="primary" id="go">${icon('play')} ${due.length ? `Start herhaling (${Math.min(due.length, 8)} stellingen)` : 'Alles is bij. Oefen toch'}</button>
           <button id="rnd">${icon('shuffle')} Willekeurige lijn</button></div>`;
       $<HTMLInputElement>(panel, '#notes').onchange = (e) => (showNotes = (e.target as HTMLInputElement).checked);
+      panel.querySelector<HTMLElement>('#allscope')?.addEventListener('click', () => {
+        scope = [];
+        renderPractice();
+      });
       $(panel, '#go').onclick = () => startPractice(false);
       $(panel, '#rnd').onclick = () => startPractice(true);
       return;
     }
     panel.innerHTML = `
       <h2 class="ctitle">Oefenen</h2>
-      <p class="muted">Stelling ${Math.min(pr.qi + 1, pr.queue.length)} van ${pr.queue.length}. ${pr.ok} goed, ${pr.wrong} fout.</p>
+      <p class="muted">Stelling ${Math.min(pr.qi + 1, pr.queue.length)} van ${pr.queue.length}. ${pr.ok} goed, ${pr.wrong} fout.${scope.length ? ` Tak na <b>${esc(pathText(scope))}</b>.` : ''}</p>
       <div class="pips">${pr.queue.map((_, i) => `<span class="pip ${i < pr.qi ? 'ok' : i === pr.qi ? 'on' : ''}"></span>`).join('')}</div>
       <div class="feedback">${pr.fb}</div>
       <div class="actions"><button id="hint" ${pr.stage === 'ask' ? '' : 'disabled'}>${icon('lightbulb')} Hint</button>
@@ -728,13 +757,13 @@ export function mount(root: HTMLElement): () => void {
     token++;
     const items = myItems();
     let queue: string[][];
-    if (random) queue = [[]];
+    if (random) queue = [[...scope]];
     else {
       const due = dueItems();
       const pool = due.length ? due : items;
       queue = [...pool].sort(() => Math.random() - 0.5).slice(0, 8);
     }
-    if (!queue.length) queue = [[]];
+    if (!queue.length) queue = [[...scope]];
     Object.assign(pr, { stage: 'playing' as Stage, queue, qi: 0, mistakes: 0, ok: 0, wrong: 0, fb: '', hint: null });
     orient = side;
     void runItem();
@@ -873,6 +902,281 @@ export function mount(root: HTMLElement): () => void {
     }
     void full;
     showPos({ movable: side, arrows: [pr.hint] });
+  }
+
+  /* =====================================================
+     KAART (woordenweb)
+     ===================================================== */
+  const pct = (m: number) => `${Math.round(m * 100)}%`;
+  let mapRes: MapResult | null = null;
+
+  function renderMap() {
+    const res = buildMap({ side, book: book!, fenOf, maxDepth: mapDepth, expanded: mapExpanded, showGhosts: mapGhosts, showTraps: mapTraps });
+    mapRes = res;
+    if (!res) {
+      panel.innerHTML = `<h2 class="ctitle">Kaart</h2><p>Je ${side === 'white' ? 'witte' : 'zwarte'} repertoire is nog leeg. Voeg bij <b>Bouwen</b> lijnen toe, bijvoorbeeld door een cursus over te nemen. Dan verschijnt hier je woordenweb.</p>`;
+      return;
+    }
+    if (mapFit) {
+      const b = res.bounds;
+      const pad = 70;
+      const bw = b.maxX - b.minX + pad * 2;
+      const bh = b.maxY - b.minY + pad * 2;
+      const w = Math.max(bw, bh * 1.6);
+      const h = w / 1.6;
+      vb = { x: (b.minX + b.maxX) / 2 - w / 2, y: (b.minY + b.maxY) / 2 - h / 2, w, h };
+      mapFit = false;
+    }
+    const ghosts = res.nodes.filter((n) => n.kind === 'ghost').length;
+    panel.innerHTML = `
+      <div class="maptop">
+        <div><h2 class="ctitle">Kaart van je ${side === 'white' ? 'witte' : 'zwarte'} repertoire</h2>
+          <p class="muted">Elke knoop is een zet. Rood is nog niet geleerd, groen ken je goed. Hoe meer lijnen je goed oefent, hoe groener de takken.</p></div>
+        <div class="mapscore"><b>${pct(res.total.m)}</b><span class="muted small">${res.total.known} van ${res.total.lines} lijnen goed bekend</span>
+          <div class="progress"><div style="width:${res.total.m * 100}%;background:${heat(res.total.m)}"></div></div></div>
+      </div>
+      <div class="maptools">
+        <div class="seg small" id="mdepth" title="Hoeveel zetten diep">${[2, 3, 4, 6, 99].map((d) => `<button data-d="${d}" class="${mapDepth === d ? 'on' : ''}">${d === 99 ? 'Alles' : `${d} zetten`}</button>`).join('')}</div>
+        <label class="switch"><input type="checkbox" id="mghost" ${mapGhosts ? 'checked' : ''}/><span>Ontbrekende antwoorden</span></label>
+        <label class="switch"><input type="checkbox" id="mtrap" ${mapTraps ? 'checked' : ''}/><span>Valstrikken</span></label>
+        <div class="zoom"><button id="zin" title="Inzoomen">${icon('magnifying-glass-plus')}</button><button id="zout" title="Uitzoomen">${icon('magnifying-glass-minus')}</button><button id="zfit" title="Alles in beeld">${icon('corners-out')}</button></div>
+      </div>
+      <div class="mapwrap"><svg id="mapsvg" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" preserveAspectRatio="xMidYMid meet">${svgOf(res)}</svg></div>
+      <div class="maplegend"><span class="grad"></span><span class="muted small">rood: nog niet geleerd</span><span class="muted small">groen: goed bekend</span>
+        <span class="lg"><i class="lg-ghost"></i><span class="muted small">niet voorbereid (${ghosts})</span></span>
+        <span class="lg"><i class="lg-trap"></i><span class="muted small">valstrik</span></span></div>
+      <div id="mapinfo" class="mapinfo"></div>`;
+    renderMapInfo();
+    wireMap();
+  }
+
+  function svgOf(res: MapResult): string {
+    const byId = new Map<string, VNode>();
+    let edges = '';
+    const walk = (v: VNode, parent: VNode | null) => {
+      byId.set(v.id, v);
+      if (parent) {
+        const col = v.kind === 'trap' ? '#e2b04a' : v.kind === 'ghost' ? '#e0645d' : heat(v.m);
+        edges += `<line x1="${parent.x.toFixed(1)}" y1="${parent.y.toFixed(1)}" x2="${v.x.toFixed(1)}" y2="${v.y.toFixed(1)}" stroke="${col}" stroke-width="${v.kind === 'move' ? 2.4 : 1.6}" stroke-opacity="${v.kind === 'move' ? 0.7 : 0.55}" ${v.kind === 'ghost' ? 'stroke-dasharray="5 5"' : v.kind === 'trap' ? 'stroke-dasharray="2 5"' : ''} data-e="${esc(v.id)}"/>`;
+      }
+      v.kids.forEach((k) => walk(k, v));
+    };
+    walk(res.root, null);
+    let nodes = '';
+    for (const v of res.nodes) {
+      const sel = v.id === mapSel;
+      const isRoot = v === res.root;
+      const label = v.kind === 'move' && v.depth > 1 ? v.path[v.path.length - 1] : v.label;
+      if (v.kind === 'trap') {
+        const c = heat(v.m, 46);
+        nodes += `<g class="mn trap ${sel ? 'sel' : ''}" data-id="${esc(v.id)}" transform="translate(${v.x.toFixed(1)} ${v.y.toFixed(1)})">
+          <rect x="-11" y="-11" width="22" height="22" rx="4" transform="rotate(45)" fill="${c}" stroke="${sel ? '#fff' : 'rgba(0,0,0,.35)'}" stroke-width="${sel ? 2.5 : 1}"/>
+          <text y="4.5" text-anchor="middle" class="mt" fill="#10141a">!</text><text y="30" text-anchor="middle" class="ms">${esc(v.label.length > 24 ? v.label.slice(0, 23) + '...' : v.label)}</text></g>`;
+        continue;
+      }
+      if (v.kind === 'ghost') {
+        const w = 18 + label.length * 7.4;
+        nodes += `<g class="mn ghost ${sel ? 'sel' : ''}" data-id="${esc(v.id)}" transform="translate(${v.x.toFixed(1)} ${v.y.toFixed(1)})">
+          <rect x="${-w / 2}" y="-13" width="${w}" height="26" rx="13" fill="rgba(224,100,93,.08)" stroke="#e0645d" stroke-dasharray="4 3" stroke-width="${sel ? 2.5 : 1.4}"/>
+          <text y="4.5" text-anchor="middle" class="mt" fill="#f08b85">${esc(label)}</text>${v.sub ? `<text y="28" text-anchor="middle" class="ms">${esc(v.sub.slice(0, 26))}</text>` : ''}</g>`;
+        continue;
+      }
+      const big = isRoot;
+      const w = (big ? 30 : 18) + label.length * (big ? 9 : 7.4);
+      const h = big ? 36 : 26;
+      const c = heat(v.m);
+      nodes += `<g class="mn ${v.kind} ${v.mine ? 'mine' : ''} ${sel ? 'sel' : ''}" data-id="${esc(v.id)}" transform="translate(${v.x.toFixed(1)} ${v.y.toFixed(1)})">
+        <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${h / 2}" fill="${c}" stroke="${sel ? '#fff' : v.mine ? 'rgba(255,255,255,.55)' : 'rgba(0,0,0,.35)'}" stroke-width="${sel ? 2.8 : v.mine ? 1.6 : 1}"/>
+        <text y="${big ? 5.5 : 4.5}" text-anchor="middle" class="mt ${big ? 'big' : ''}" fill="#0c1117">${esc(label)}</text>
+        ${v.depth <= 3 && v.sub ? `<text y="${h / 2 + 13}" text-anchor="middle" class="ms">${esc(v.sub.slice(0, 26))}</text>` : ''}
+        ${v.hidden ? `<g transform="translate(${w / 2 - 2} ${-h / 2 - 2})"><circle r="9" fill="#232833" stroke="#8791a1"/><text y="3.5" text-anchor="middle" class="mt sm" fill="#e8ebf0">+</text></g>` : ''}</g>`;
+    }
+    return `<g class="edges">${edges}</g><g class="nodes">${nodes}</g>`;
+  }
+
+  function renderMapInfo() {
+    const host = panel.querySelector('#mapinfo');
+    if (!host || !mapRes) return;
+    const v = mapRes.nodes.find((n) => n.id === mapSel);
+    if (!v) {
+      host.innerHTML = `<p class="muted">Klik op een knoop voor details. Sleep om te verschuiven en gebruik het scrollwiel om in te zoomen. Een omrand bolletje is een zet van jou, een gestippeld rood bolletje is een veelgespeeld antwoord dat je nog niet hebt voorbereid.</p>`;
+      return;
+    }
+    if (v.kind === 'trap' && v.trap) {
+      const t = v.trap;
+      const role = trapRole(t, side);
+      const st = load<Record<string, { ok: number; fail: number }>>('trapStats', {})[t.id];
+      host.innerHTML = `
+        <div class="thead"><h3>${esc(t.name)}</h3><span class="tag ${role === 'trapper' ? 'ok-tag' : 'warn-tag'}">${role === 'trapper' ? 'Jij vangt' : 'Jij ontwijkt'}</span></div>
+        <p class="muted">${esc(t.opening)}. ${st ? `${st.ok} keer goed, ${st.fail} keer fout.` : 'Nog niet geoefend.'}</p>
+        <p>${esc(t.idea)}</p>
+        <div class="actions"><button class="primary" id="mtl">${icon('target')} Leer deze valstrik</button><button id="mta">${icon('plus')} Toevoegen aan repertoire</button></div>`;
+      $(host as HTMLElement, '#mtl').onclick = () => {
+        mode = 'traps';
+        tmode = 'classic';
+        tv = { t, phase: 'watch', i: 0, msg: '', done: false };
+        orient = side;
+        save('repMode', mode);
+        token++;
+        applyLayout();
+        syncHead();
+        showPos({ p: [], movable: null });
+        render();
+      };
+      $(host as HTMLElement, '#mta').onclick = () => {
+        addTrapToRep(t);
+        mapExpanded.add(idOf(v.path));
+        renderMap();
+      };
+      return;
+    }
+    const p = v.path;
+    const op = p.length ? openingOf(p) : null;
+    if (v.kind === 'ghost') {
+      host.innerHTML = `
+        <div class="thead"><h3>${esc(pathText(p))}</h3><span class="tag warn-tag">Niet voorbereid</span></div>
+        <p class="muted">${esc(op?.name ?? v.sub)}. Dit is een veelgespeeld antwoord waar je nog niets voor hebt.</p>
+        <div class="actions"><button class="primary" id="mprep">${icon('plus')} Bereid voor</button><button id="mgo">${icon('tree-structure')} Open in Bouwen</button></div>`;
+      $(host as HTMLElement, '#mprep').onclick = () => {
+        addPath(rep(), p);
+        persist();
+        mapSel = idOf(p);
+        renderMap();
+      };
+      $(host as HTMLElement, '#mgo').onclick = () => goBuild(p);
+      return;
+    }
+    const node = nodeAt(rep(), p);
+    const unseen = v.lines - v.known;
+    host.innerHTML = `
+      <div class="thead"><h3>${p.length ? esc(pathText(p)) : side === 'white' ? 'Heel je witte repertoire' : 'Heel je zwarte repertoire'}</h3>
+        ${v.mine ? '<span class="tag ok-tag">jouw zet</span>' : p.length ? '<span class="tag">antwoord van de tegenstander</span>' : ''}</div>
+      <p class="muted">${esc(op?.name ?? '')} ${op ? `<span class="small">${op.eco}</span>` : ''}</p>
+      <div class="knownbar"><div class="progress"><div style="width:${v.m * 100}%;background:${heat(v.m)}"></div></div>
+        <span><b>${v.known}</b> van <b>${v.lines}</b> lijnen goed bekend${unseen > 0 ? `, nog ${unseen} te leren` : ''} (${pct(v.m)})</span></div>
+      ${node?.note ? `<div class="explain mine"><p>${esc(node.note)}</p></div>` : ''}
+      <div class="actions">
+        <button id="mgo">${icon('tree-structure')} Open in Bouwen</button>
+        <button class="primary" id="mpr">${icon('target')} Oefen deze tak</button>
+        ${v.kids.length || v.hidden ? `<button id="mex">${v.hidden ? icon('arrows-out-simple') + ' Uitklappen' : icon('arrows-in-simple') + ' Inklappen'}</button>` : ''}
+      </div>`;
+    $(host as HTMLElement, '#mgo').onclick = () => goBuild(p);
+    $(host as HTMLElement, '#mpr').onclick = () => goPractice(p);
+    const ex = host.querySelector<HTMLElement>('#mex');
+    if (ex)
+      ex.onclick = () => {
+        const id = idOf(p);
+        if (v.hidden) mapExpanded.add(id);
+        else {
+          mapExpanded.delete(id);
+          // een knoop op een lagere diepte dan het maximum blijft open; sluit daarom via diepte-instelling
+          if (v.depth < mapDepth) mapDepth = Math.max(1, v.depth);
+        }
+        renderMap();
+      };
+  }
+
+  function goBuild(p: string[]) {
+    mode = 'build';
+    save('repMode', mode);
+    token++;
+    viewing = null;
+    tv = null;
+    chkMsg = '';
+    path = [...p];
+    orient = side;
+    syncHead();
+    applyLayout();
+    showPos({ movable: 'both' });
+    render();
+  }
+
+  function goPractice(p: string[]) {
+    mode = 'practice';
+    save('repMode', mode);
+    token++;
+    runner.stop();
+    viewing = null;
+    tv = null;
+    scope = [...p];
+    pr.stage = 'idle';
+    orient = side;
+    syncHead();
+    applyLayout();
+    showPos({ p: [], movable: null });
+    render();
+    startPractice(false);
+  }
+
+  function wireMap() {
+    const svg = panel.querySelector<SVGSVGElement>('#mapsvg')!;
+    const setVb = () => svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+    const zoom = (f: number, cx?: number, cy?: number) => {
+      const r = svg.getBoundingClientRect();
+      const px = cx != null ? (cx - r.left) / r.width : 0.5;
+      const py = cy != null ? (cy - r.top) / r.height : 0.5;
+      const nw = Math.max(250, Math.min(vb.w * 6, vb.w * f));
+      const nh = (vb.h * nw) / vb.w;
+      vb = { x: vb.x + (vb.w - nw) * px, y: vb.y + (vb.h - nh) * py, w: nw, h: nh };
+      setVb();
+    };
+    $(panel, '#zin').onclick = () => zoom(0.8);
+    $(panel, '#zout').onclick = () => zoom(1.25);
+    $(panel, '#zfit').onclick = () => {
+      mapFit = true;
+      renderMap();
+    };
+    svg.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      zoom(e.deltaY > 0 ? 1.12 : 0.89, e.clientX, e.clientY);
+    }, { passive: false });
+    // slepen om te verschuiven
+    let drag: { x: number; y: number; vx: number; vy: number; moved: boolean } | null = null;
+    svg.addEventListener('pointerdown', (e) => {
+      drag = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y, moved: false };
+      svg.setPointerCapture(e.pointerId);
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const r = svg.getBoundingClientRect();
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+      if (!drag.moved) return;
+      const k = Math.max(vb.w / r.width, vb.h / r.height);
+      vb.x = drag.vx - dx * k;
+      vb.y = drag.vy - dy * k;
+      setVb();
+    });
+    svg.addEventListener('pointerup', (e) => {
+      const moved = drag?.moved;
+      drag = null;
+      if (moved) return;
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      const g = hit?.closest('g.mn') as SVGGElement | null;
+      mapSel = g?.dataset.id ?? null;
+      // markeer selectie zonder alles opnieuw te tekenen
+      svg.querySelectorAll('g.mn').forEach((n) => n.classList.toggle('sel', (n as SVGGElement).dataset.id === mapSel));
+      renderMapInfo();
+    });
+    $(panel, '#mdepth').addEventListener('click', (e) => {
+      const d = (e.target as HTMLElement).closest('button')?.dataset.d;
+      if (!d) return;
+      mapDepth = +d;
+      mapExpanded.clear();
+      mapFit = true;
+      renderMap();
+    });
+    $<HTMLInputElement>(panel, '#mghost').onchange = (e) => {
+      mapGhosts = (e.target as HTMLInputElement).checked;
+      mapFit = true;
+      renderMap();
+    };
+    $<HTMLInputElement>(panel, '#mtrap').onchange = (e) => {
+      mapTraps = (e.target as HTMLInputElement).checked;
+      mapFit = true;
+      renderMap();
+    };
   }
 
   /* =====================================================
@@ -1181,6 +1485,7 @@ export function mount(root: HTMLElement): () => void {
      start
      ===================================================== */
   syncHead();
+  applyLayout();
   renderSavebar();
   showPos({ movable: mode === 'build' ? 'both' : null });
   panel.innerHTML = '<p class="muted">Openingsboek laden...</p>';

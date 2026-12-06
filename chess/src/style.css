@@ -439,3 +439,32 @@ details.more summary { padding: 10px 0; font-weight: 600; }
 .trapitem .thead { width: 100%; justify-content: space-between; }
 .stats.three { grid-template-columns: repeat(3, 1fr); }
 @media (max-width: 700px) { .savebar { padding: 12px; } }
+
+/* ---------- kaart (woordenweb) ---------- */
+.layout.mapmode { grid-template-columns: minmax(0, 1fr); }
+.layout.mapmode > .left { display: none; }
+.maptop { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
+.maptop p { margin: 4px 0 0; max-width: 62ch; }
+.mapscore { min-width: 220px; }
+.mapscore b { font-size: 30px; font-family: var(--mono); letter-spacing: -0.04em; display: block; line-height: 1.1; }
+.maptools { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; margin: 14px 0 10px; }
+.maptools .switch { margin: 0; }
+.zoom { display: flex; gap: 6px; margin-left: auto; }
+.mapwrap { height: clamp(460px, 66vh, 780px); border: 1px solid var(--line); border-radius: var(--r-card); background: radial-gradient(circle at 50% 50%, #151a22 0%, #0f1217 70%); overflow: hidden; touch-action: none; }
+#mapsvg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; }
+#mapsvg:active { cursor: grabbing; }
+#mapsvg .mt { font: 700 13.5px var(--font); pointer-events: none; }
+#mapsvg .mt.big { font-size: 16px; }
+#mapsvg .mt.sm { font-size: 13px; }
+#mapsvg .ms { font: 500 11px var(--font); fill: #aab3c2; pointer-events: none; paint-order: stroke; stroke: #0f1217; stroke-width: 3px; stroke-linejoin: round; }
+#mapsvg g.mn { cursor: pointer; }
+#mapsvg g.mn:hover rect { filter: brightness(1.18); }
+#mapsvg g.mn.sel rect { filter: drop-shadow(0 0 7px rgba(255, 255, 255, 0.55)); }
+.maplegend { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; margin: 10px 2px 0; }
+.maplegend .grad { width: 110px; height: 8px; border-radius: 999px; background: linear-gradient(90deg, hsl(0, 70%, 43%), hsl(62, 70%, 43%), hsl(125, 70%, 43%)); }
+.maplegend .lg { display: inline-flex; align-items: center; gap: 6px; }
+.lg-ghost { width: 22px; height: 12px; border-radius: 7px; border: 1.4px dashed #e0645d; background: rgba(224, 100, 93, 0.1); }
+.lg-trap { width: 11px; height: 11px; transform: rotate(45deg); border-radius: 2px; background: #e2b04a; }
+.mapinfo { margin-top: 14px; padding: 16px; background: var(--surface-2); border-radius: var(--r-ctl); min-height: 90px; }
+.knownbar { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.knownbar .progress { height: 8px; }
