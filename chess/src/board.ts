@@ -3,6 +3,8 @@ import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { DrawShape } from 'chessground/draw';
 import { Chess } from 'chess.js';
+import { barEngine, evWin, lineToEv, terminalEv, type Ev } from './engine';
+import { fmtEval } from './util';
 import 'chessground/assets/chessground.base.css';
 import 'chessground/assets/chessground.brown.css';
 import 'chessground/assets/chessground.cburnett.css';
@@ -46,6 +48,9 @@ export class Board {
   private el: HTMLElement;
   private fen = '';
   private orientation: 'white' | 'black' = 'white';
+  private bar: HTMLElement | null = null;
+  private evTimer = 0;
+  private evToken = 0;
 
   constructor(el: HTMLElement, private onUserMove: (m: UserMove) => void) {
     this.el = el;
@@ -58,6 +63,45 @@ export class Board {
       draggable: { showGhost: true },
       drawable: { enabled: true, visible: true },
     });
+    // constante evaluatiebalk naast elk bord (behalve waar de pagina er zelf een heeft)
+    const row = el.parentElement;
+    if (row?.classList.contains('boardrow') && !row.querySelector('.evalbar')) {
+      this.bar = document.createElement('div');
+      this.bar.className = 'evalbar auto';
+      this.bar.innerHTML = '<div class="fill"></div><span class="light"></span>';
+      this.bar.title = 'Stockfish-evaluatie van de stelling op het bord';
+      row.insertBefore(this.bar, el);
+    }
+  }
+
+  private paintBar(ev: Ev | null) {
+    if (!this.bar) return;
+    const fill = this.bar.querySelector<HTMLElement>('.fill')!;
+    const txt = this.bar.querySelector<HTMLElement>('span')!;
+    this.bar.classList.toggle('flipped', this.orientation === 'black');
+    if (!ev) {
+      fill.style.height = '50%';
+      txt.textContent = '';
+      return;
+    }
+    const w = evWin(ev);
+    fill.style.height = `${w}%`;
+    txt.textContent = fmtEval(ev.mate == null ? ev.cp : null, ev.mate);
+    txt.className = w > 50 ? 'dark' : 'light';
+  }
+
+  private updateBar() {
+    if (!this.bar) return;
+    window.clearTimeout(this.evTimer);
+    const my = ++this.evToken;
+    const fen = this.fen;
+    const t = terminalEv(fen);
+    if (t) return this.paintBar(t);
+    this.evTimer = window.setTimeout(async () => {
+      const lines = await barEngine().analyse(fen, { depth: 13, multipv: 1 });
+      if (my !== this.evToken || !lines.length) return;
+      this.paintBar(lineToEv(lines[0]));
+    }, 300);
   }
 
   show(fen: string, o: ShowOpts = {}) {
@@ -84,11 +128,17 @@ export class Board {
       drawable: { autoShapes: toShapes(o.arrows ?? [], o.badge) },
     });
     this.closePromo();
+    this.paintBarFlip();
+    this.updateBar();
   }
 
   flip() {
     this.orientation = this.orientation === 'white' ? 'black' : 'white';
     this.cg.set({ orientation: this.orientation });
+    this.paintBarFlip();
+  }
+  private paintBarFlip() {
+    this.bar?.classList.toggle('flipped', this.orientation === 'black');
   }
   get orient() {
     return this.orientation;
@@ -139,6 +189,8 @@ export class Board {
   }
 
   destroy() {
+    window.clearTimeout(this.evTimer);
+    this.evToken++;
     this.cg.destroy();
   }
 }

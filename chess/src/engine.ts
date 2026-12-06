@@ -145,6 +145,9 @@ export function terminalEv(fen: string): Ev | null {
 
 let live: Engine | null = null;
 let batch: Engine | null = null;
+let bar: Engine | null = null;
+/** Eigen engine voor de evaluatiebalk naast elk bord, zodat die geen andere analyses onderbreekt. */
+export const barEngine = () => (bar ??= new Engine());
 export const liveEngine = () => (live ??= new Engine());
 export const batchEngine = () => (batch ??= new Engine());
 

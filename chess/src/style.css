@@ -203,6 +203,9 @@ label { color: var(--text-2); }
 .evalbar span { position: absolute; left: 0; right: 0; font-family: var(--mono); font-size: 10px; text-align: center; font-weight: 700; top: 4px; }
 .evalbar span.dark { color: #20242b; bottom: 4px; top: auto; }
 .evalbar span.light { color: #dde1e8; top: 4px; }
+.evalbar.flipped span.dark { top: 4px; bottom: auto; }
+.evalbar.flipped span.light { bottom: 4px; top: auto; }
+.evalbar.auto { flex: none; }
 
 .promo { position: absolute; z-index: 10; inset: 30% 12.5%; background: rgba(13, 15, 18, 0.96); border: 1px solid var(--line-2); border-radius: var(--r-card); display: flex; gap: 8px; align-items: center; justify-content: center; backdrop-filter: blur(6px); }
 .promo button { font-size: 40px; padding: 2px 12px; }

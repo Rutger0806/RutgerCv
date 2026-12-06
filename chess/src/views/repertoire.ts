@@ -85,7 +85,9 @@ export function mount(root: HTMLElement): () => void {
 
   // ----- oefenen
   type Stage = 'idle' | 'playing' | 'ask' | 'summary' | 'gap';
-  const pr = { stage: 'idle' as Stage, queue: [] as string[][], qi: 0, mistakes: 0, ok: 0, wrong: 0, fb: '', hint: null as Arrow | null };
+  const pr = { stage: 'idle' as Stage, queue: [] as string[][], qi: 0, mistakes: 0, ok: 0, wrong: 0, fb: '', hint: null as Arrow | null, sides: [] as Side[], home: 'white' as Side };
+  let pCount = load<number>('pCount', 5);
+  let pMix = load<boolean>('pMix', false);
   let showNotes = true;
   let fillGaps = load<boolean>('fillGaps', true);
 
@@ -753,6 +755,24 @@ export function mount(root: HTMLElement): () => void {
     walk(rep(), []);
     return out;
   }
+  /** Na een gemixte sessie weer terug naar de kleur die je zelf had gekozen. */
+  function restoreSide() {
+    if (!pr.sides.length) return;
+    pr.sides = [];
+    side = pr.home;
+    orient = side;
+    syncHead();
+  }
+  /** Items van een bepaalde kleur (zonder tak-beperking), voor gemixt oefenen. */
+  function itemsFor(s: Side, onlyDue: boolean): string[][] {
+    const keep = { side, scope };
+    side = s;
+    scope = [];
+    const out = onlyDue ? dueItems() : myItems();
+    side = keep.side;
+    scope = keep.scope;
+    return out;
+  }
   const keyOfItem = (p: string[]) => cardKey(side, fenKey(fenOf(p)));
 
   function dueItems(): string[][] {
@@ -795,8 +815,20 @@ export function mount(root: HTMLElement): () => void {
         ${branchChips()}
         <label class="switch"><input type="checkbox" id="notes" ${showNotes ? 'checked' : ''}/><span>Uitleg en valstrikken tonen na elke zet</span></label>
         <label class="switch"><input type="checkbox" id="gaps" ${fillGaps ? 'checked' : ''}/><span>Ook antwoorden tegenkomen waar ik nog niets voor heb, om mijn repertoire uit te breiden</span></label>
-        <div class="actions"><button class="primary" id="go">${icon('play')} ${due.length ? `Start herhaling (${Math.min(due.length, 8)} stellingen)` : 'Alles is bij. Oefen toch'}</button>
-          <button id="rnd">${icon('shuffle')} Willekeurige lijn</button></div>`;
+        <label class="switch"><input type="checkbox" id="pmix" ${pMix ? 'checked' : ''}/><span>Wit en zwart door elkaar oefenen</span></label>
+        <div class="actions"><button class="primary" id="go">${icon('play')} ${due.length ? `Start herhaling (${Math.min(due.length, 8)} stellingen)` : 'Alles is bij. Oefen toch'}</button></div>
+        <h4>Hele lijnen oefenen</h4>
+        <p class="muted small">Je speelt steeds een complete opening van de eerste zet tot het einde van je lijn. De tegenstander kiest willekeurig uit je lijnen.</p>
+        <div class="actions"><label class="inline">Aantal lijnen <select id="pcount">${[1, 3, 5, 10, 20].map((n) => `<option ${n === pCount ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+          <button id="rnd">${icon('shuffle')} Start hele lijnen</button></div>`;
+      $<HTMLInputElement>(panel, '#pmix').onchange = (e) => {
+        pMix = (e.target as HTMLInputElement).checked;
+        save('pMix', pMix);
+      };
+      $<HTMLSelectElement>(panel, '#pcount').onchange = (e) => {
+        pCount = +(e.target as HTMLSelectElement).value;
+        save('pCount', pCount);
+      };
       $<HTMLInputElement>(panel, '#notes').onchange = (e) => (showNotes = (e.target as HTMLInputElement).checked);
       $<HTMLInputElement>(panel, '#gaps').onchange = (e) => {
         fillGaps = (e.target as HTMLInputElement).checked;
@@ -849,6 +881,7 @@ export function mount(root: HTMLElement): () => void {
     };
     $(panel, '#stop').onclick = () => {
       token++;
+      restoreSide();
       pr.stage = 'idle';
       showPos({ p: [], movable: null });
       renderPractice();
@@ -857,16 +890,38 @@ export function mount(root: HTMLElement): () => void {
 
   function startPractice(random: boolean) {
     token++;
-    const items = myItems();
-    let queue: string[][];
-    if (random) queue = [[...scope]];
-    else {
-      const due = dueItems();
-      const pool = due.length ? due : items;
-      queue = [...pool].sort(() => Math.random() - 0.5).slice(0, 8);
+    restoreSide();
+    pr.home = side;
+    const hasRep = (x: Side) => loadRep()[x].kids.length > 0;
+    const sides: Side[] = pMix ? (['white', 'black'] as Side[]).filter(hasRep) : [side];
+    let queue: string[][] = [];
+    let qs: Side[] = [];
+    if (random) {
+      // hele lijnen: steeds vanaf de eerste zet
+      for (let i = 0; i < pCount; i++) {
+        queue.push(pMix ? [] : [...scope]);
+        qs.push(sides[Math.floor(Math.random() * sides.length)]);
+      }
+    } else {
+      const pool: { p: string[]; s: Side }[] = [];
+      for (const x of sides) {
+        const due = itemsFor(x, true);
+        const all = due.length ? due : itemsFor(x, false);
+        if (!pMix) {
+          // met een gekozen tak blijft de tak-beperking gelden
+          const mine = due.length ? dueItems() : myItems();
+          mine.forEach((p) => pool.push({ p, s: x }));
+        } else all.forEach((p) => pool.push({ p, s: x }));
+      }
+      const pick = pool.sort(() => Math.random() - 0.5).slice(0, pMix ? 10 : 8);
+      queue = pick.map((x) => x.p);
+      qs = pick.map((x) => x.s);
     }
-    if (!queue.length) queue = [[...scope]];
-    Object.assign(pr, { stage: 'playing' as Stage, queue, qi: 0, mistakes: 0, ok: 0, wrong: 0, fb: '', hint: null });
+    if (!queue.length) {
+      queue = [[...scope]];
+      qs = [side];
+    }
+    Object.assign(pr, { stage: 'playing' as Stage, queue, qi: 0, mistakes: 0, ok: 0, wrong: 0, fb: '', hint: null, sides: pMix ? qs : [] });
     orient = side;
     void runItem();
   }
@@ -874,6 +929,7 @@ export function mount(root: HTMLElement): () => void {
   async function runItem() {
     const my = ++token;
     if (pr.qi >= pr.queue.length) {
+      restoreSide();
       pr.stage = 'summary';
       path = [];
       showPos({ movable: null });
@@ -881,6 +937,13 @@ export function mount(root: HTMLElement): () => void {
       return;
     }
     const target = pr.queue[pr.qi];
+    if (pr.sides[pr.qi] && pr.sides[pr.qi] !== side) {
+      const keep = pr.sides;
+      side = pr.sides[pr.qi];
+      orient = side;
+      syncHead();
+      pr.sides = keep;
+    } else if (pr.sides[pr.qi]) orient = side;
     pr.stage = 'playing';
     pr.mistakes = 0;
     pr.hint = null;
