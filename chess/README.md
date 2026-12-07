@@ -31,3 +31,7 @@ De publieke Chess.com-API geeft bij gereviewde partijen het veld `accuracies`. D
 `public/data/explorer.json` bevat de eerste 14 halve zetten van ca. 825.000 Lichess-partijen (Elo van beide spelers minimaal 1400, geen bullet; CC0-data) met aantallen en uitslagen. De repertoire-kaart en de keuzelijst gebruiken die om te tonen wat tegenstanders echt spelen (met percentage), ook als de ECO-lijst er geen naam voor heeft. Zeldzame of diepe lijnen ontbreken; daarvoor is er de knop "Laat de engine suggesties geven".
 
 Opnieuw bouwen: `python3 scripts/build-explorer.py <lichess_db_standard_rated_*.pgn.zst>` (zie het script voor opties).
+
+## Patronen (analyse van je laatste partijen)
+
+Tabblad "Patronen": haalt je laatste N Chess.com-partijen op (kies tempo's, bijv. 5 en 10 minuten), analyseert ze met Stockfish in de browser en telt wat je het vaakst fout doet: soort fout, fase, tactische motieven (`src/motif.ts`), weggegeven stukken, tijdnood (uit de `%clk`-tijden), verloren partijen en slechtste openingen. Analyses worden bewaard in `localStorage` (`rc.patterns`) zodat je kunt hervatten.

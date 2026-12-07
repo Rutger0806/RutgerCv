@@ -12,6 +12,7 @@ const views: Record<string, () => Promise<View>> = {
   today: () => import('./views/today'),
   analyse: () => import('./views/analyse'),
   day: () => import('./views/day'),
+  patterns: () => import('./views/patterns'),
   repertoire: () => import('./views/repertoire'),
   lessons: () => import('./views/lessons'),
   openings: () => import('./views/openings'),
